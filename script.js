@@ -1,672 +1,1180 @@
 
-// =============================================
-// CORE LEDGER SIMULATOR
-// COMPLETE JAVASCRIPT
-// =============================================
+/* =========================================
+   CORE LEDGER SIMULATOR
+   Complete JavaScript
+========================================= */
 
-// 1. DEFAULT ACCOUNTS
-let accounts = [
-    { name: "Cash", type: "Asset", openingBalance: 0, balance: 0 },
-    { name: "Bank", type: "Asset", openingBalance: 0, balance: 0 },
-    { name: "Capital", type: "Capital / Equity", openingBalance: 0, balance: 0 },
-    { name: "Sales", type: "Income", openingBalance: 0, balance: 0 },
-    { name: "Expenses", type: "Expense", openingBalance: 0, balance: 0 }
-];
+"use strict";
 
+/* ---------- STORAGE ---------- */
+
+const STORAGE_KEY = "coreLedgerSimulatorData";
+
+let accounts = [];
 let transactions = [];
-let nextTransactionId = 1;
 
-// 2. LOCAL STORAGE KEYS
-const STORAGE_KEYS = {
-    accounts: "coreLedger_accounts",
-    transactions: "coreLedger_transactions",
-    nextId: "coreLedger_nextTransactionId"
+let profile = {
+    name: "Core Ledger User",
+    business: "Core Ledger Simulator"
 };
 
-// 3. SAVE DATA
-function saveLedgerData() {
-    try {
-        localStorage.setItem(STORAGE_KEYS.accounts, JSON.stringify(accounts));
-        localStorage.setItem(STORAGE_KEYS.transactions, JSON.stringify(transactions));
-        localStorage.setItem(STORAGE_KEYS.nextId, String(nextTransactionId));
-    } catch (error) {
-        console.error("Storage error:", error);
-        alert("Unable to save data in browser storage.");
-    }
-}
+let accountCounter = 1;
+let transactionCounter = 1;
 
-// 4. LOAD DATA
-function loadLedgerData() {
-    try {
-        const savedAccounts = localStorage.getItem(STORAGE_KEYS.accounts);
-        const savedTransactions = localStorage.getItem(STORAGE_KEYS.transactions);
-        const savedNextId = localStorage.getItem(STORAGE_KEYS.nextId);
+/* ---------- HELPERS ---------- */
 
-        if (savedAccounts) {
-            const parsedAccounts = JSON.parse(savedAccounts);
+const $ = id => document.getElementById(id);
 
-            if (Array.isArray(parsedAccounts)) {
-                accounts = parsedAccounts.map(account => {
-                    const openingBalance = Number(
-                        account.openingBalance ?? account.balance ?? 0
-                    );
-
-                    return {
-                        name: String(account.name),
-                        type: String(account.type),
-                        openingBalance: Number.isFinite(openingBalance) ? openingBalance : 0,
-                        balance: openingBalance
-                    };
-                });
-            }
-        }
-
-        if (savedTransactions) {
-            const parsedTransactions = JSON.parse(savedTransactions);
-
-            if (Array.isArray(parsedTransactions)) {
-                transactions = parsedTransactions
-                    .filter(t =>
-                        t &&
-                        t.name &&
-                        t.date &&
-                        t.debitAccount &&
-                        t.creditAccount &&
-                        Number.isFinite(Number(t.amount)) &&
-                        Number(t.amount) > 0
-                    )
-                    .map(t => ({
-                        id: Number(t.id),
-                        name: String(t.name),
-                        date: String(t.date),
-                        debitAccount: String(t.debitAccount),
-                        creditAccount: String(t.creditAccount),
-                        amount: Number(t.amount)
-                    }));
-            }
-        }
-
-        const largestId = transactions.reduce(
-            (max, t) => Math.max(max, Number(t.id) || 0),
-            0
-        );
-
-        const storedNextId = Number(savedNextId);
-
-        nextTransactionId =
-            Number.isFinite(storedNextId) && storedNextId > largestId
-                ? storedNextId
-                : largestId + 1;
-
-        recalculateAccountBalances();
-
-    } catch (error) {
-        console.error("Loading error:", error);
-        alert("Saved data could not be loaded.");
-    }
-}
-
-// 5. CHECK ACCOUNT NORMAL BALANCE
-function isDebitNormal(account) {
-    return account.type === "Asset" || account.type === "Expense";
-}
-
-// 6. RECALCULATE ACCOUNT BALANCES
-function recalculateAccountBalances() {
-    accounts.forEach(account => {
-        account.balance = Number(account.openingBalance) || 0;
-    });
-
-    transactions.forEach(transaction => {
-        applyTransactionEffect(transaction, 1);
+function money(value) {
+    return "₹ " + Number(value || 0).toLocaleString("en-IN", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
     });
 }
 
-// 7. APPLY TRANSACTION EFFECT
-function applyTransactionEffect(transaction, direction) {
-    const debitAccount = accounts.find(
-        account => account.name === transaction.debitAccount
-    );
+function number(value) {
+    return Number(value) || 0;
+}
 
-    const creditAccount = accounts.find(
-        account => account.name === transaction.creditAccount
-    );
+function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[char]);
+}
 
-    if (!debitAccount || !creditAccount) {
+function today() {
+    const date = new Date();
+
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+
+    return `${year}-${month}-${day}`;
+}
+
+/* ---------- PROFILE AVATAR INITIALS ---------- */
+
+function updateProfileAvatar() {
+    const avatar = document.querySelector(".avatar");
+
+    if (!avatar) return;
+
+    const name = profile.name || "Core Ledger User";
+
+    const initials = name
+        .trim()
+        .split(/\s+/)
+        .filter(word => word.length > 0)
+        .slice(0, 2)
+        .map(word => word.charAt(0).toUpperCase())
+        .join("");
+
+    avatar.textContent = initials || "CL";
+}
+
+/* ---------- SAVE DATA ---------- */
+
+function saveData() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        accounts,
+        transactions,
+        profile,
+        accountCounter,
+        transactionCounter
+    }));
+}
+
+/* ---------- LOAD DATA ---------- */
+
+function loadData() {
+    const saved = localStorage.getItem(STORAGE_KEY);
+
+    if (!saved) {
+        createDefaultAccounts();
+        saveData();
         return;
     }
 
-    const amount = Number(transaction.amount);
+    try {
+        const data = JSON.parse(saved);
 
-    debitAccount.balance += (
-        isDebitNormal(debitAccount) ? amount : -amount
-    ) * direction;
+        accounts = Array.isArray(data.accounts)
+            ? data.accounts
+            : [];
 
-    creditAccount.balance += (
-        isDebitNormal(creditAccount) ? -amount : amount
-    ) * direction;
+        transactions = Array.isArray(data.transactions)
+            ? data.transactions
+            : [];
+
+        profile = data.profile || profile;
+
+        accountCounter = data.accountCounter || accounts.length + 1;
+        transactionCounter = data.transactionCounter || transactions.length + 1;
+
+    } catch (error) {
+        console.error("Unable to load saved data:", error);
+
+        accounts = [];
+        transactions = [];
+
+        createDefaultAccounts();
+        saveData();
+    }
 }
 
-// 8. DISPLAY ACCOUNTS
-function displayAccounts() {
-    const table = document.getElementById("accountTableBody");
-    if (!table) return;
+/* ---------- DEFAULT ACCOUNTS ---------- */
 
-    table.innerHTML = "";
-
-    accounts.forEach(account => {
-        const row = document.createElement("tr");
-
-        const nameCell = document.createElement("td");
-        nameCell.textContent = account.name;
-
-        const typeCell = document.createElement("td");
-        typeCell.textContent = account.type;
-
-        const balanceCell = document.createElement("td");
-        balanceCell.textContent = "₹ " + account.balance.toFixed(2);
-
-        row.append(nameCell, typeCell, balanceCell);
-        table.appendChild(row);
-    });
-}
-
-// 9. UPDATE ACCOUNT DROPDOWNS
-function updateAccountDropdowns() {
-    const dropdowns = [
-        ["debitAccount", "Select Debit Account"],
-        ["creditAccount", "Select Credit Account"],
-        ["filterDebitAccount", "All Debit Accounts"],
-        ["filterCreditAccount", "All Credit Accounts"]
+function createDefaultAccounts() {
+    accounts = [
+        {
+            id: "A1",
+            name: "Cash",
+            type: "Asset",
+            openingBalance: 0,
+            openingSide: "debit"
+        },
+        {
+            id: "A2",
+            name: "Bank",
+            type: "Asset",
+            openingBalance: 0,
+            openingSide: "debit"
+        },
+        {
+            id: "A3",
+            name: "Capital",
+            type: "Capital",
+            openingBalance: 0,
+            openingSide: "credit"
+        },
+        {
+            id: "A4",
+            name: "Sales",
+            type: "Income",
+            openingBalance: 0,
+            openingSide: "credit"
+        },
+        {
+            id: "A5",
+            name: "Expenses",
+            type: "Expense",
+            openingBalance: 0,
+            openingSide: "debit"
+        }
     ];
 
-    dropdowns.forEach(([id, placeholder]) => {
-        const select = document.getElementById(id);
+    accountCounter = 6;
+}
+
+/* ---------- ACCOUNT BALANCE ---------- */
+
+function getAccountNetBalance(accountId) {
+    const account = accounts.find(a => a.id === accountId);
+
+    if (!account) return 0;
+
+    let balance = number(account.openingBalance);
+
+    if (account.openingSide === "credit") {
+        balance = -balance;
+    }
+
+    transactions.forEach(transaction => {
+        const amount = number(transaction.amount);
+
+        if (transaction.debitAccount === accountId) {
+            balance += amount;
+        }
+
+        if (transaction.creditAccount === accountId) {
+            balance -= amount;
+        }
+    });
+
+    return balance;
+}
+
+function getAccountDebitTotal(accountId) {
+    const account = accounts.find(a => a.id === accountId);
+
+    let total = account && account.openingSide === "debit"
+        ? number(account.openingBalance)
+        : 0;
+
+    transactions.forEach(transaction => {
+        if (transaction.debitAccount === accountId) {
+            total += number(transaction.amount);
+        }
+    });
+
+    return total;
+}
+
+function getAccountCreditTotal(accountId) {
+    const account = accounts.find(a => a.id === accountId);
+
+    let total = account && account.openingSide === "credit"
+        ? number(account.openingBalance)
+        : 0;
+
+    transactions.forEach(transaction => {
+        if (transaction.creditAccount === accountId) {
+            total += number(transaction.amount);
+        }
+    });
+
+    return total;
+}
+
+function getAccountBalanceText(accountId) {
+    const balance = getAccountNetBalance(accountId);
+
+    if (balance >= 0) {
+        return money(balance) + " Dr";
+    }
+
+    return money(Math.abs(balance)) + " Cr";
+}
+
+/* ---------- NAVIGATION ---------- */
+
+function showPage(pageName) {
+    document.querySelectorAll(".page").forEach(page => {
+        page.classList.remove("active");
+    });
+
+    const page = $("page-" + pageName);
+
+    if (page) {
+        page.classList.add("active");
+    }
+
+    document.querySelectorAll("#nav button").forEach(button => {
+        button.classList.toggle(
+            "active",
+            button.dataset.page === pageName
+        );
+    });
+
+    if (pageName === "ledger") {
+        renderLedger();
+    }
+
+    if (pageName === "trial") {
+        renderTrialBalance();
+    }
+
+    if (pageName === "inquiry") {
+        renderBalanceInquiry();
+    }
+}
+
+$("nav").addEventListener("click", function(event) {
+    const button = event.target.closest("button[data-page]");
+
+    if (!button) return;
+
+    showPage(button.dataset.page);
+});
+
+$("topBalance").addEventListener("click", function() {
+    showPage("inquiry");
+});
+
+/* ---------- ACCOUNT FORM ---------- */
+
+$("accountForm").addEventListener("submit", function(event) {
+    event.preventDefault();
+
+    const id = $("accountEditId").value;
+    const name = $("accountName").value.trim();
+    const type = $("accountType").value;
+    const openingBalance = number($("openingBalance").value);
+    const openingSide = $("openingSide").value;
+
+    if (!name || !type) {
+        alert("Please enter account name and type.");
+        return;
+    }
+
+    if (openingBalance < 0) {
+        alert("Opening balance cannot be negative.");
+        return;
+    }
+
+    const duplicate = accounts.some(account =>
+        account.name.toLowerCase() === name.toLowerCase() &&
+        account.id !== id
+    );
+
+    if (duplicate) {
+        alert("Account with this name already exists.");
+        return;
+    }
+
+    if (id) {
+        const account = accounts.find(a => a.id === id);
+
+        if (!account) return;
+
+        account.name = name;
+        account.type = type;
+        account.openingBalance = openingBalance;
+        account.openingSide = openingSide;
+
+    } else {
+        accounts.push({
+            id: "A" + accountCounter++,
+            name,
+            type,
+            openingBalance,
+            openingSide
+        });
+    }
+
+    saveData();
+    resetAccountForm();
+    renderAll();
+
+    alert(id ? "Account updated successfully!" : "Account added successfully!");
+});
+
+function editAccount(id) {
+    const account = accounts.find(a => a.id === id);
+
+    if (!account) return;
+
+    $("accountEditId").value = account.id;
+    $("accountName").value = account.name;
+    $("accountType").value = account.type;
+    $("openingBalance").value = account.openingBalance;
+    $("openingSide").value = account.openingSide || "debit";
+
+    $("accountFormTitle").textContent = "Edit Account";
+    $("accountSubmit").textContent = "Update Account";
+    $("cancelAccount").hidden = false;
+
+    showPage("accounts");
+}
+
+function deleteAccount(id) {
+    const account = accounts.find(a => a.id === id);
+
+    if (!account) return;
+
+    const used = transactions.some(transaction =>
+        transaction.debitAccount === id ||
+        transaction.creditAccount === id
+    );
+
+    if (used) {
+        alert("This account is used in transactions. Delete those transactions first.");
+        return;
+    }
+
+    if (!confirm(`Delete account "${account.name}"?`)) {
+        return;
+    }
+
+    accounts = accounts.filter(a => a.id !== id);
+
+    saveData();
+    renderAll();
+}
+
+function resetAccountForm() {
+    $("accountForm").reset();
+
+    $("accountEditId").value = "";
+    $("openingBalance").value = "0";
+    $("openingSide").value = "debit";
+
+    $("accountFormTitle").textContent = "Add Account";
+    $("accountSubmit").textContent = "Add Account";
+    $("cancelAccount").hidden = true;
+}
+
+$("cancelAccount").addEventListener("click", resetAccountForm);
+
+/* ---------- ACCOUNT TABLE ---------- */
+
+function renderAccounts() {
+    const body = $("accountTableBody");
+
+    if (!accounts.length) {
+        body.innerHTML = `
+            <tr>
+                <td colspan="5" class="empty">No accounts found.</td>
+            </tr>`;
+        return;
+    }
+
+    body.innerHTML = accounts.map(account => {
+        const balance = getAccountNetBalance(account.id);
+        const side = balance >= 0 ? "Debit" : "Credit";
+
+        return `
+        <tr>
+            <td>
+                <strong>${escapeHTML(account.name)}</strong>
+            </td>
+            <td>${escapeHTML(account.type)}</td>
+            <td class="num">${money(Math.abs(balance))}</td>
+            <td>${side}</td>
+            <td>
+                <button class="small secondary"
+                    onclick="editAccount('${account.id}')">
+                    Edit
+                </button>
+
+                <button class="small danger"
+                    onclick="deleteAccount('${account.id}')">
+                    Delete
+                </button>
+            </td>
+        </tr>`;
+    }).join("");
+}
+
+/* ---------- ACCOUNT DROPDOWNS ---------- */
+
+function populateAccountDropdowns() {
+    const options = accounts.map(account => `
+        <option value="${account.id}">
+            ${escapeHTML(account.name)}
+        </option>
+    `).join("");
+
+    const accountSelects = [
+        "debitAccount",
+        "creditAccount",
+        "filterDebitAccount",
+        "filterCreditAccount",
+        "ledgerAccountSelect",
+        "inquiryAccountSelect"
+    ];
+
+    accountSelects.forEach(id => {
+        const select = $(id);
+
         if (!select) return;
 
         const oldValue = select.value;
 
-        select.innerHTML = "";
+        if (
+            id === "filterDebitAccount" ||
+            id === "filterCreditAccount"
+        ) {
+            select.innerHTML =
+                `<option value="">All Accounts</option>` + options;
+        } else {
+            select.innerHTML =
+                `<option value="">Select Account</option>` + options;
+        }
 
-        const defaultOption = document.createElement("option");
-        defaultOption.value = "";
-        defaultOption.textContent = placeholder;
-        select.appendChild(defaultOption);
-
-        accounts.forEach(account => {
-            const option = document.createElement("option");
-            option.value = account.name;
-            option.textContent = account.name;
-            select.appendChild(option);
-        });
-
-        if (accounts.some(account => account.name === oldValue)) {
+        if ([...select.options].some(option => option.value === oldValue)) {
             select.value = oldValue;
         }
     });
+
+    updateCreditDebitDropdowns();
 }
 
-// 10. ADD ACCOUNT
-function addAccount() {
-    const nameInput = document.getElementById("accountName");
-    const typeInput = document.getElementById("accountType");
-    const balanceInput = document.getElementById("openingBalance");
+function updateCreditDebitDropdowns() {
+    const debit = $("debitAccount").value;
+    const creditSelect = $("creditAccount");
 
-    const name = nameInput.value.trim();
-    const type = typeInput.value;
-    const openingBalance = Number(balanceInput.value);
-
-    if (!name || !type || balanceInput.value === "") {
-        alert("Please fill all account details!");
-        return;
-    }
-
-    if (!Number.isFinite(openingBalance) || openingBalance < 0) {
-        alert("Please enter a valid opening balance!");
-        return;
-    }
-
-    const exists = accounts.some(
-        account => account.name.toLowerCase() === name.toLowerCase()
-    );
-
-    if (exists) {
-        alert("Account already exists!");
-        return;
-    }
-
-    accounts.push({
-        name,
-        type,
-        openingBalance,
-        balance: openingBalance
+    [...creditSelect.options].forEach(option => {
+        option.disabled =
+            option.value !== "" && option.value === debit;
     });
 
-    saveLedgerData();
-    refreshLedgerViews();
-    updateAccountDropdowns();
-
-    nameInput.value = "";
-    typeInput.value = "";
-    balanceInput.value = "";
-
-    alert("Account added successfully!");
+    if (creditSelect.value === debit) {
+        creditSelect.value = "";
+    }
 }
 
-// 11. ADD TRANSACTION
-function setupTransactionForm() {
-    const form = document.getElementById("transactionForm");
-    if (!form) return;
+$("debitAccount").addEventListener(
+    "change",
+    updateCreditDebitDropdowns
+);
 
-    form.addEventListener("submit", function(event) {
-        event.preventDefault();
+/* ---------- TRANSACTION FORM ---------- */
 
-        const name = document.getElementById("transactionName").value.trim();
-        const date = document.getElementById("transactionDate").value;
-        const debitAccount = document.getElementById("debitAccount").value;
-        const creditAccount = document.getElementById("creditAccount").value;
+$("transactionForm").addEventListener("submit", function(event) {
+    event.preventDefault();
 
-        const amountInput = document.getElementById("transactionAmount");
-        const amount = Number(amountInput.value);
+    const id = $("transactionEditId").value;
+    const name = $("transactionName").value.trim();
+    const date = $("transactionDate").value;
+    const amount = number($("transactionAmount").value);
+    const debitAccount = $("debitAccount").value;
+    const creditAccount = $("creditAccount").value;
 
-        if (!name || !date || !debitAccount || !creditAccount ||
-            amountInput.value === "") {
-            alert("Please fill all transaction details!");
-            return;
-        }
+    if (!name || !date || !debitAccount || !creditAccount) {
+        alert("Please fill all transaction details.");
+        return;
+    }
 
-        if (debitAccount === creditAccount) {
-            alert("Debit and Credit accounts cannot be the same!");
-            return;
-        }
+    if (debitAccount === creditAccount) {
+        alert("Debit and Credit accounts must be different.");
+        return;
+    }
 
-        if (!Number.isFinite(amount) || amount <= 0) {
-            alert("Please enter a valid amount!");
-            return;
-        }
+    if (amount <= 0) {
+        alert("Amount must be greater than zero.");
+        return;
+    }
 
-        const debitExists = accounts.some(a => a.name === debitAccount);
-        const creditExists = accounts.some(a => a.name === creditAccount);
+    if (id) {
+        const transaction = transactions.find(t => t.id === id);
 
-        if (!debitExists || !creditExists) {
-            alert("Selected account does not exist!");
-            return;
-        }
+        if (!transaction) return;
 
-        const transaction = {
-            id: nextTransactionId++,
+        transaction.name = name;
+        transaction.date = date;
+        transaction.amount = amount;
+        transaction.debitAccount = debitAccount;
+        transaction.creditAccount = creditAccount;
+
+    } else {
+        transactions.push({
+            id: "T" + transactionCounter++,
             name,
             date,
+            amount,
             debitAccount,
-            creditAccount,
-            amount
-        };
+            creditAccount
+        });
+    }
 
-        transactions.push(transaction);
+    saveData();
+    resetTransactionForm();
+    renderAll();
 
-        recalculateAccountBalances();
-        saveLedgerData();
-        refreshLedgerViews();
+    alert(id ? "Transaction updated successfully!" : "Transaction posted successfully!");
+});
 
-        form.reset();
+function editTransaction(id) {
+    const transaction = transactions.find(t => t.id === id);
 
-        alert("Transaction added successfully!");
-    });
+    if (!transaction) return;
+
+    $("transactionEditId").value = transaction.id;
+    $("transactionName").value = transaction.name;
+    $("transactionDate").value = transaction.date;
+    $("transactionAmount").value = transaction.amount;
+    $("debitAccount").value = transaction.debitAccount;
+    $("creditAccount").value = transaction.creditAccount;
+
+    updateCreditDebitDropdowns();
+
+    $("transactionFormTitle").textContent = "Edit Transaction";
+    $("transactionSubmit").textContent = "Update Transaction";
+    $("cancelTransaction").hidden = false;
+
+    showPage("transactions");
 }
 
-// 12. DISPLAY TRANSACTIONS WITH EDIT AND DELETE
-function displayTransactions() {
-    const table = document.getElementById("transactionTableBody");
-    if (!table) return;
+function deleteTransaction(id) {
+    const transaction = transactions.find(t => t.id === id);
 
-    table.innerHTML = "";
+    if (!transaction) return;
 
-    const searchValue =
-        document.getElementById("searchTransaction")?.value.trim().toLowerCase() || "";
+    if (!confirm(`Delete transaction "${transaction.name}"?`)) {
+        return;
+    }
 
-    const filterDate =
-        document.getElementById("filterDate")?.value || "";
+    transactions = transactions.filter(t => t.id !== id);
 
-    const filterDebit =
-        document.getElementById("filterDebitAccount")?.value || "";
+    saveData();
+    renderAll();
+}
 
-    const filterCredit =
-        document.getElementById("filterCreditAccount")?.value || "";
+function resetTransactionForm() {
+    $("transactionForm").reset();
 
-    const filteredTransactions = transactions.filter(transaction => {
-        return transaction.name.toLowerCase().includes(searchValue) &&
-            (!filterDate || transaction.date === filterDate) &&
-            (!filterDebit || transaction.debitAccount === filterDebit) &&
-            (!filterCredit || transaction.creditAccount === filterCredit);
-    });
+    $("transactionEditId").value = "";
+    $("transactionDate").value = today();
 
-    if (filteredTransactions.length === 0) {
-        table.innerHTML = `
+    $("transactionFormTitle").textContent = "Add New Transaction";
+    $("transactionSubmit").textContent = "Post Transaction";
+    $("cancelTransaction").hidden = true;
+
+    updateCreditDebitDropdowns();
+}
+
+$("cancelTransaction").addEventListener(
+    "click",
+    resetTransactionForm
+);
+
+/* ---------- TRANSACTION TABLE ---------- */
+
+function getAccountName(id) {
+    const account = accounts.find(a => a.id === id);
+
+    return account ? account.name : "Unknown Account";
+}
+
+function renderTransactions() {
+    const body = $("transactionTableBody");
+
+    const search = $("searchTransaction").value.toLowerCase().trim();
+    const dateFilter = $("filterDate").value;
+    const debitFilter = $("filterDebitAccount").value;
+    const creditFilter = $("filterCreditAccount").value;
+
+    const filtered = [...transactions]
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .filter(transaction => {
+            const text = [
+                transaction.name,
+                transaction.id,
+                getAccountName(transaction.debitAccount),
+                getAccountName(transaction.creditAccount)
+            ].join(" ").toLowerCase();
+
+            return (
+                (!search || text.includes(search)) &&
+                (!dateFilter || transaction.date === dateFilter) &&
+                (!debitFilter || transaction.debitAccount === debitFilter) &&
+                (!creditFilter || transaction.creditAccount === creditFilter)
+            );
+        });
+
+    if (!filtered.length) {
+        body.innerHTML = `
             <tr>
-                <td colspan="7" style="text-align:center;">
-                    No matching transactions found.
+                <td colspan="6" class="empty">No transactions found.</td>
+            </tr>`;
+        return;
+    }
+
+    body.innerHTML = filtered.map(transaction => `
+        <tr>
+            <td>${escapeHTML(transaction.date)}</td>
+            <td>
+                <strong>${escapeHTML(transaction.name)}</strong>
+                <br>
+                <small>${escapeHTML(transaction.id)}</small>
+            </td>
+            <td>${escapeHTML(getAccountName(transaction.debitAccount))}</td>
+            <td>${escapeHTML(getAccountName(transaction.creditAccount))}</td>
+            <td class="num">${money(transaction.amount)}</td>
+            <td>
+                <button class="small secondary"
+                    onclick="editTransaction('${transaction.id}')">
+                    Edit
+                </button>
+
+                <button class="small danger"
+                    onclick="deleteTransaction('${transaction.id}')">
+                    Delete
+                </button>
+            </td>
+        </tr>
+    `).join("");
+}
+
+[
+    "searchTransaction",
+    "filterDate",
+    "filterDebitAccount",
+    "filterCreditAccount"
+].forEach(id => {
+    $(id).addEventListener("input", renderTransactions);
+    $(id).addEventListener("change", renderTransactions);
+});
+
+$("resetFilters").addEventListener("click", function() {
+    $("searchTransaction").value = "";
+    $("filterDate").value = "";
+    $("filterDebitAccount").value = "";
+    $("filterCreditAccount").value = "";
+
+    renderTransactions();
+});
+
+/* ---------- DASHBOARD ---------- */
+
+function renderDashboard() {
+    const totalDebit = transactions.reduce(
+        (sum, transaction) => sum + number(transaction.amount),
+        0
+    );
+
+    const totalCredit = totalDebit;
+
+    $("totalDebitDashboard").textContent = money(totalDebit);
+    $("totalCreditDashboard").textContent = money(totalCredit);
+    $("totalTransactionsDashboard").textContent = transactions.length;
+    $("totalAccountsDashboard").textContent = accounts.length;
+
+    const body = $("recentTransactionsBody");
+
+    const recent = [...transactions]
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, 6);
+
+    if (!recent.length) {
+        body.innerHTML = `
+            <tr>
+                <td colspan="5" class="empty">
+                    No transactions yet. Add your first transaction.
                 </td>
-            </tr>
-        `;
+            </tr>`;
         return;
     }
 
-    filteredTransactions.slice().reverse().forEach(transaction => {
-        const row = document.createElement("tr");
+    body.innerHTML = recent.map(transaction => `
+        <tr>
+            <td>${escapeHTML(transaction.date)}</td>
+            <td>${escapeHTML(transaction.name)}</td>
+            <td>${escapeHTML(getAccountName(transaction.debitAccount))}</td>
+            <td>${escapeHTML(getAccountName(transaction.creditAccount))}</td>
+            <td class="num">${money(transaction.amount)}</td>
+        </tr>
+    `).join("");
+}
 
-        const values = [
-            transaction.date,
-            transaction.name,
-            transaction.debitAccount,
-            transaction.creditAccount,
-            "₹ " + transaction.amount.toFixed(2),
-            "Completed"
-        ];
+/* ---------- TRIAL BALANCE ---------- */
 
-        values.forEach(value => {
-            const cell = document.createElement("td");
-            cell.textContent = value;
-            row.appendChild(cell);
+function renderTrialBalance() {
+    const body = $("trialBalanceBody");
+
+    let totalDebit = 0;
+    let totalCredit = 0;
+
+    if (!accounts.length) {
+        body.innerHTML = `
+            <tr>
+                <td colspan="3" class="empty">No accounts available.</td>
+            </tr>`;
+    } else {
+        body.innerHTML = accounts.map(account => {
+            const balance = getAccountNetBalance(account.id);
+
+            const debit = balance > 0 ? balance : 0;
+            const credit = balance < 0 ? Math.abs(balance) : 0;
+
+            totalDebit += debit;
+            totalCredit += credit;
+
+            return `
+            <tr>
+                <td>${escapeHTML(account.name)}</td>
+                <td class="num">${debit ? money(debit) : "—"}</td>
+                <td class="num">${credit ? money(credit) : "—"}</td>
+            </tr>`;
+        }).join("");
+    }
+
+    const difference = totalDebit - totalCredit;
+
+    $("totalDebit").textContent = money(totalDebit);
+    $("totalCredit").textContent = money(totalCredit);
+
+    $("reconciliationDebit").textContent = money(totalDebit);
+    $("reconciliationCredit").textContent = money(totalCredit);
+    $("reconciliationDifference").textContent = money(Math.abs(difference));
+
+    const status = $("reconciliationStatus");
+
+    if (Math.abs(difference) < 0.005) {
+        status.className = "good";
+        status.textContent =
+            "✓ Trial Balance is balanced. Debit and Credit totals are equal.";
+    } else {
+        status.className = "bad";
+        status.textContent =
+            "⚠ Trial Balance is not balanced. Difference: " +
+            money(Math.abs(difference));
+    }
+}
+
+/* ---------- GENERAL LEDGER ---------- */
+
+function renderLedger() {
+    const accountId = $("ledgerAccountSelect").value;
+    const body = $("ledgerTableBody");
+
+    if (!accountId) {
+        $("ledgerAccountTitle").textContent = "Select an account";
+
+        body.innerHTML = `
+            <tr>
+                <td colspan="6" class="empty">
+                    Choose an account to view its ledger.
+                </td>
+            </tr>`;
+        return;
+    }
+
+    const account = accounts.find(a => a.id === accountId);
+
+    if (!account) return;
+
+    $("ledgerAccountTitle").textContent =
+        account.name + " — General Ledger";
+
+    let runningBalance = number(account.openingBalance);
+
+    if (account.openingSide === "credit") {
+        runningBalance = -runningBalance;
+    }
+
+    const rows = [{
+        date: "Opening",
+        name: "Opening Balance",
+        entry: account.openingSide === "credit" ? "Credit" : "Debit",
+        debit: account.openingSide === "debit"
+            ? number(account.openingBalance)
+            : 0,
+        credit: account.openingSide === "credit"
+            ? number(account.openingBalance)
+            : 0,
+        balance: runningBalance
+    }];
+
+    const entries = transactions
+        .filter(t =>
+            t.debitAccount === accountId ||
+            t.creditAccount === accountId
+        )
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+    entries.forEach(transaction => {
+        const isDebit = transaction.debitAccount === accountId;
+        const amount = number(transaction.amount);
+
+        runningBalance += isDebit ? amount : -amount;
+
+        rows.push({
+            date: transaction.date,
+            name: transaction.name,
+            entry: isDebit ? "Debit" : "Credit",
+            debit: isDebit ? amount : 0,
+            credit: isDebit ? 0 : amount,
+            balance: runningBalance
         });
-
-        // ACTIONS COLUMN
-        const actionsCell = document.createElement("td");
-        const actions = document.createElement("div");
-        actions.className = "action-buttons";
-
-        // EDIT BUTTON
-        const editButton = document.createElement("button");
-        editButton.type = "button";
-        editButton.className = "action-btn edit-btn";
-        editButton.textContent = "Edit";
-
-        editButton.addEventListener("click", function() {
-            editTransaction(transaction.id);
-        });
-
-        // DELETE BUTTON
-        const deleteButton = document.createElement("button");
-        deleteButton.type = "button";
-        deleteButton.className = "action-btn delete-btn";
-        deleteButton.textContent = "Delete";
-
-        deleteButton.addEventListener("click", function() {
-            deleteTransaction(transaction.id);
-        });
-
-        actions.append(editButton, deleteButton);
-        actionsCell.appendChild(actions);
-        row.appendChild(actionsCell);
-
-        table.appendChild(row);
     });
+
+    body.innerHTML = rows.map(row => `
+        <tr>
+            <td>${escapeHTML(row.date)}</td>
+            <td>${escapeHTML(row.name)}</td>
+            <td>${row.entry}</td>
+            <td class="num">${row.debit ? money(row.debit) : "—"}</td>
+            <td class="num">${row.credit ? money(row.credit) : "—"}</td>
+            <td class="num">
+                ${money(Math.abs(row.balance))}
+                ${row.balance >= 0 ? "Dr" : "Cr"}
+            </td>
+        </tr>
+    `).join("");
 }
 
-// 13. EDIT TRANSACTION
-function editTransaction(transactionId) {
-    const transaction = transactions.find(
-        t => Number(t.id) === Number(transactionId)
-    );
+$("ledgerAccountSelect").addEventListener("change", renderLedger);
 
-    if (!transaction) {
-        alert("Transaction not found!");
+/* ---------- BALANCE INQUIRY ---------- */
+
+function renderBalanceInquiry() {
+    const accountId = $("inquiryAccountSelect").value;
+
+    const account = accounts.find(a => a.id === accountId);
+
+    if (!account) {
+        $("inquiryType").textContent = "—";
+        $("inquiryDebit").textContent = money(0);
+        $("inquiryCredit").textContent = money(0);
+        $("inquiryBalance").textContent = money(0);
+
+        $("inquiryTableBody").innerHTML = `
+            <tr>
+                <td colspan="5" class="empty">Select an account.</td>
+            </tr>`;
         return;
     }
 
-    const accountNames = accounts.map(a => a.name);
-    const accountMessage = "Available accounts: " + accountNames.join(", ");
+    const debit = getAccountDebitTotal(accountId);
+    const credit = getAccountCreditTotal(accountId);
+    const balance = getAccountNetBalance(accountId);
 
-    const newName = prompt("Enter transaction name:", transaction.name);
-    if (newName === null) return;
+    $("inquiryType").textContent = account.type;
+    $("inquiryDebit").textContent = money(debit);
+    $("inquiryCredit").textContent = money(credit);
 
-    const newDate = prompt(
-        "Enter date (YYYY-MM-DD):",
-        transaction.date
-    );
-    if (newDate === null) return;
+    $("inquiryBalance").textContent =
+        money(Math.abs(balance)) +
+        (balance >= 0 ? " Dr" : " Cr");
 
-    const newDebit = prompt(
-        "Enter debit account name.\n" + accountMessage,
-        transaction.debitAccount
-    );
-    if (newDebit === null) return;
+    const body = $("inquiryTableBody");
 
-    const newCredit = prompt(
-        "Enter credit account name.\n" + accountMessage,
-        transaction.creditAccount
-    );
-    if (newCredit === null) return;
+    const rows = transactions
+        .filter(t =>
+            t.debitAccount === accountId ||
+            t.creditAccount === accountId
+        )
+        .sort((a, b) => a.date.localeCompare(b.date));
 
-    const newAmountText = prompt(
-        "Enter transaction amount:",
-        String(transaction.amount)
-    );
-    if (newAmountText === null) return;
-
-    const name = newName.trim();
-    const amount = Number(newAmountText);
-
-    // VALIDATION
-    if (!name) {
-        alert("Transaction name cannot be empty!");
+    if (!rows.length) {
+        body.innerHTML = `
+            <tr>
+                <td colspan="5" class="empty">
+                    No transactions for this account.
+                </td>
+            </tr>`;
         return;
     }
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate) ||
-        Number.isNaN(Date.parse(newDate))) {
-        alert("Enter a valid date in YYYY-MM-DD format!");
-        return;
-    }
+    body.innerHTML = rows.map(transaction => {
+        const isDebit = transaction.debitAccount === accountId;
 
-    if (newDebit === newCredit) {
-        alert("Debit and Credit accounts cannot be the same!");
-        return;
-    }
-
-    if (!accountNames.includes(newDebit) ||
-        !accountNames.includes(newCredit)) {
-        alert("Please enter an exact account name from the available accounts!");
-        return;
-    }
-
-    if (!Number.isFinite(amount) || amount <= 0) {
-        alert("Please enter a valid amount greater than zero!");
-        return;
-    }
-
-    // UPDATE TRANSACTION
-    transaction.name = name;
-    transaction.date = newDate;
-    transaction.debitAccount = newDebit;
-    transaction.creditAccount = newCredit;
-    transaction.amount = amount;
-
-    recalculateAccountBalances();
-    saveLedgerData();
-    refreshLedgerViews();
-
-    alert("Transaction updated successfully!");
+        return `
+        <tr>
+            <td>${escapeHTML(transaction.date)}</td>
+            <td>${escapeHTML(transaction.name)}</td>
+            <td>${isDebit ? "Debit" : "Credit"}</td>
+            <td class="num">
+                ${isDebit ? money(transaction.amount) : "—"}
+            </td>
+            <td class="num">
+                ${!isDebit ? money(transaction.amount) : "—"}
+            </td>
+        </tr>`;
+    }).join("");
 }
 
-// 14. DELETE TRANSACTION
-function deleteTransaction(transactionId) {
-    const index = transactions.findIndex(
-        t => Number(t.id) === Number(transactionId)
+$("inquiryAccountSelect").addEventListener(
+    "change",
+    renderBalanceInquiry
+);
+
+/* ---------- PROFILE ---------- */
+
+$("profileForm").addEventListener("submit", function(event) {
+    event.preventDefault();
+
+    profile.name =
+        $("profileName").value.trim() || "Core Ledger User";
+
+    profile.business =
+        $("businessName").value.trim() || "Core Ledger Simulator";
+
+    $("topProfileName").textContent = profile.name;
+
+    // Update avatar initials immediately
+    updateProfileAvatar();
+
+    saveData();
+
+    alert("Profile saved successfully!");
+});
+
+function renderProfile() {
+    $("profileName").value =
+        profile.name || "Core Ledger User";
+
+    $("businessName").value =
+        profile.business || "Core Ledger Simulator";
+
+    $("topProfileName").textContent =
+        profile.name || "Core Ledger User";
+
+    // Automatically show initials from profile name
+    updateProfileAvatar();
+}
+
+/* ---------- CSV EXPORT ---------- */
+
+function exportCSV() {
+    const header = [
+        "Transaction ID",
+        "Date",
+        "Description",
+        "Debit Account",
+        "Credit Account",
+        "Amount"
+    ];
+
+    const rows = transactions.map(transaction => [
+        transaction.id,
+        transaction.date,
+        transaction.name,
+        getAccountName(transaction.debitAccount),
+        getAccountName(transaction.creditAccount),
+        transaction.amount
+    ]);
+
+    const csv = [header, ...rows]
+        .map(row => row.map(value =>
+            `"${String(value).replace(/"/g, '""')}"`
+        ).join(","))
+        .join("\r\n");
+
+    downloadFile(
+        csv,
+        "core-ledger-transactions.csv",
+        "text/csv"
     );
+}
 
-    if (index === -1) {
-        alert("Transaction not found!");
-        return;
-    }
+$("exportCSV").addEventListener("click", exportCSV);
 
+/* ---------- JSON BACKUP ---------- */
+
+function downloadBackup() {
+    const data = {
+        accounts,
+        transactions,
+        profile,
+        accountCounter,
+        transactionCounter,
+        backupDate: new Date().toISOString()
+    };
+
+    downloadFile(
+        JSON.stringify(data, null, 2),
+        "core-ledger-backup.json",
+        "application/json"
+    );
+}
+
+$("downloadBackup").addEventListener("click", downloadBackup);
+$("backup").addEventListener("click", downloadBackup);
+
+function downloadFile(content, filename, type) {
+    const blob = new Blob([content], { type });
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = filename;
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    URL.revokeObjectURL(url);
+}
+
+/* ---------- RESTORE BACKUP ---------- */
+
+$("restore").addEventListener("click", function() {
+    $("restoreFile").click();
+});
+
+$("restoreFile").addEventListener("change", function(event) {
+    const file = event.target.files[0];
+
+    if (!file) return;
+
+    const reader = new FileReader();
+
+    reader.onload = function() {
+        try {
+            const data = JSON.parse(reader.result);
+
+            if (
+                !Array.isArray(data.accounts) ||
+                !Array.isArray(data.transactions)
+            ) {
+                alert("Invalid backup file.");
+                return;
+            }
+
+            if (!confirm(
+                "Restore backup? Current ledger data will be replaced."
+            )) {
+                return;
+            }
+
+            accounts = data.accounts;
+            transactions = data.transactions;
+            profile = data.profile || profile;
+
+            accountCounter =
+                data.accountCounter || accounts.length + 1;
+
+            transactionCounter =
+                data.transactionCounter || transactions.length + 1;
+
+            saveData();
+            renderAll();
+
+            alert("Backup restored successfully!");
+
+        } catch (error) {
+            alert(
+                "Unable to restore backup. Please select a valid JSON file."
+            );
+        }
+    };
+
+    reader.readAsText(file);
+
+    event.target.value = "";
+});
+
+/* ---------- CLEAR DATA ---------- */
+
+$("clearData").addEventListener("click", function() {
     const confirmed = confirm(
-        'Are you sure you want to delete "' +
-        transactions[index].name + '"?'
+        "Are you sure you want to clear all accounts and transactions?"
     );
 
     if (!confirmed) return;
 
-    transactions.splice(index, 1);
+    const secondConfirm = confirm(
+        "This action cannot be undone unless you have a backup. Continue?"
+    );
 
-    recalculateAccountBalances();
-    saveLedgerData();
-    refreshLedgerViews();
+    if (!secondConfirm) return;
 
-    alert("Transaction deleted successfully!");
+    accounts = [];
+    transactions = [];
+
+    accountCounter = 1;
+    transactionCounter = 1;
+
+    createDefaultAccounts();
+
+    saveData();
+    renderAll();
+
+    alert("Ledger data has been reset.");
+});
+
+/* ---------- RENDER ALL ---------- */
+
+function renderAll() {
+    populateAccountDropdowns();
+
+    renderAccounts();
+    renderTransactions();
+    renderDashboard();
+    renderTrialBalance();
+    renderLedger();
+    renderBalanceInquiry();
+    renderProfile();
 }
 
-// 15. SEARCH AND FILTERS
-function setupTransactionFilters() {
-    const search = document.getElementById("searchTransaction");
-    const date = document.getElementById("filterDate");
-    const debit = document.getElementById("filterDebitAccount");
-    const credit = document.getElementById("filterCreditAccount");
-    const reset = document.getElementById("resetTransactionFilters");
+/* ---------- INITIALIZE ---------- */
 
-    if (search) search.addEventListener("input", displayTransactions);
-    if (date) date.addEventListener("change", displayTransactions);
-    if (debit) debit.addEventListener("change", displayTransactions);
-    if (credit) credit.addEventListener("change", displayTransactions);
+function initializeApp() {
+    loadData();
 
-    if (reset) {
-        reset.addEventListener("click", function() {
-            if (search) search.value = "";
-            if (date) date.value = "";
-            if (debit) debit.value = "";
-            if (credit) credit.value = "";
+    $("transactionDate").value = today();
 
-            displayTransactions();
-        });
-    }
+    renderAll();
+
+    console.log("Core Ledger Simulator loaded successfully.");
 }
 
-// 16. UPDATE DASHBOARD
-function updateDashboard() {
-    let totalDebit = 0;
-    let totalCredit = 0;
-
-    transactions.forEach(transaction => {
-        totalDebit += transaction.amount;
-        totalCredit += transaction.amount;
-    });
-
-    document.getElementById("totalDebitDashboard").textContent =
-        "₹ " + totalDebit.toFixed(2);
-
-    document.getElementById("totalCreditDashboard").textContent =
-        "₹ " + totalCredit.toFixed(2);
-
-    document.getElementById("totalTransactionsDashboard").textContent =
-        transactions.length;
-}
-
-// 17. UPDATE TRIAL BALANCE
-function updateTrialBalance() {
-    const table = document.getElementById("trialBalanceBody");
-    if (!table) return;
-
-    table.innerHTML = "";
-
-    let totalDebit = 0;
-    let totalCredit = 0;
-
-    accounts.forEach(account => {
-        let debit = 0;
-        let credit = 0;
-
-        if (isDebitNormal(account)) {
-            if (account.balance >= 0) {
-                debit = account.balance;
-            } else {
-                credit = Math.abs(account.balance);
-            }
-        } else {
-            if (account.balance >= 0) {
-                credit = account.balance;
-            } else {
-                debit = Math.abs(account.balance);
-            }
-        }
-
-        totalDebit += debit;
-        totalCredit += credit;
-
-        const row = document.createElement("tr");
-
-        const nameCell = document.createElement("td");
-        const debitCell = document.createElement("td");
-        const creditCell = document.createElement("td");
-
-        nameCell.textContent = account.name;
-        debitCell.textContent = debit.toFixed(2);
-        creditCell.textContent = credit.toFixed(2);
-
-        row.append(nameCell, debitCell, creditCell);
-        table.appendChild(row);
-    });
-
-    // ADD TOTAL ROW VALUES
-    document.getElementById("totalDebit").textContent =
-        "₹ " + totalDebit.toFixed(2);
-
-    document.getElementById("totalCredit").textContent =
-        "₹ " + totalCredit.toFixed(2);
-
-    // RECONCILIATION
-    const difference = Math.abs(totalDebit - totalCredit);
-
-    document.getElementById("reconciliationDebit").textContent =
-        "₹ " + totalDebit.toFixed(2);
-
-    document.getElementById("reconciliationCredit").textContent =
-        "₹ " + totalCredit.toFixed(2);
-
-    document.getElementById("reconciliationDifference").textContent =
-        "₹ " + difference.toFixed(2);
-
-    const status = document.getElementById("reconciliationStatus");
-
-    if (status) {
-        if (difference < 0.005) {
-            status.textContent =
-                "✓ Balanced - Reconciliation Successful";
-            status.style.background = "#dcfce7";
-            status.style.color = "#166534";
-        } else {
-            status.textContent =
-                "✗ Not Balanced - Difference Found";
-            status.style.background = "#fee2e2";
-            status.style.color = "#991b1b";
-        }
-    }
-}
-
-// 18. REFRESH ALL VIEWS
-function refreshLedgerViews() {
-    displayAccounts();
-    displayTransactions();
-    updateDashboard();
-    updateTrialBalance();
-}
-
-// 19. INITIALIZE PROJECT
-function initializeLedger() {
-    loadLedgerData();
-
-    displayAccounts();
-    updateAccountDropdowns();
-
-    setupTransactionForm();
-    setupTransactionFilters();
-
-    displayTransactions();
-    updateDashboard();
-    updateTrialBalance();
-}
-
-// 20. START APPLICATION
-if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initializeLedger);
-} else {
-    initializeLedger();
-}
+initializeApp();
