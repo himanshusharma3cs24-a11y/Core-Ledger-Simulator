@@ -1,12 +1,4 @@
 
-/* =========================================
-   CORE LEDGER SIMULATOR
-   Complete JavaScript
-========================================= */
-
-"use strict";
-
-/* ---------- STORAGE ---------- */
 
 const STORAGE_KEY = "coreLedgerSimulatorData";
 
@@ -21,7 +13,7 @@ let profile = {
 let accountCounter = 1;
 let transactionCounter = 1;
 
-/* ---------- HELPERS ---------- */
+
 
 const $ = id => document.getElementById(id);
 
@@ -56,7 +48,7 @@ function today() {
     return `${year}-${month}-${day}`;
 }
 
-/* ---------- PROFILE AVATAR INITIALS ---------- */
+
 
 function updateProfileAvatar() {
     const avatar = document.querySelector(".avatar");
@@ -76,7 +68,7 @@ function updateProfileAvatar() {
     avatar.textContent = initials || "CL";
 }
 
-/* ---------- SAVE DATA ---------- */
+
 
 function saveData() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -88,7 +80,7 @@ function saveData() {
     }));
 }
 
-/* ---------- LOAD DATA ---------- */
+
 
 function loadData() {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -126,7 +118,7 @@ function loadData() {
     }
 }
 
-/* ---------- DEFAULT ACCOUNTS ---------- */
+
 
 function createDefaultAccounts() {
     accounts = [
@@ -170,7 +162,7 @@ function createDefaultAccounts() {
     accountCounter = 6;
 }
 
-/* ---------- ACCOUNT BALANCE ---------- */
+
 
 function getAccountNetBalance(accountId) {
     const account = accounts.find(a => a.id === accountId);
@@ -285,7 +277,7 @@ $("topBalance").addEventListener("click", function() {
     showPage("inquiry");
 });
 
-/* ---------- ACCOUNT FORM ---------- */
+
 
 $("accountForm").addEventListener("submit", function(event) {
     event.preventDefault();
@@ -400,7 +392,7 @@ function resetAccountForm() {
 
 $("cancelAccount").addEventListener("click", resetAccountForm);
 
-/* ---------- ACCOUNT TABLE ---------- */
+
 
 function renderAccounts() {
     const body = $("accountTableBody");
@@ -440,7 +432,6 @@ function renderAccounts() {
     }).join("");
 }
 
-/* ---------- ACCOUNT DROPDOWNS ---------- */
 
 function populateAccountDropdowns() {
     const options = accounts.map(account => `
@@ -503,7 +494,7 @@ $("debitAccount").addEventListener(
     updateCreditDebitDropdowns
 );
 
-/* ---------- TRANSACTION FORM ---------- */
+
 
 $("transactionForm").addEventListener("submit", function(event) {
     event.preventDefault();
@@ -613,7 +604,7 @@ $("cancelTransaction").addEventListener(
     resetTransactionForm
 );
 
-/* ---------- TRANSACTION TABLE ---------- */
+
 
 function getAccountName(id) {
     const account = accounts.find(a => a.id === id);
@@ -700,7 +691,6 @@ $("resetFilters").addEventListener("click", function() {
     renderTransactions();
 });
 
-/* ---------- DASHBOARD ---------- */
 
 function renderDashboard() {
     const totalDebit = transactions.reduce(
@@ -742,7 +732,6 @@ function renderDashboard() {
     `).join("");
 }
 
-/* ---------- TRIAL BALANCE ---------- */
 
 function renderTrialBalance() {
     const body = $("trialBalanceBody");
@@ -797,7 +786,6 @@ function renderTrialBalance() {
     }
 }
 
-/* ---------- GENERAL LEDGER ---------- */
 
 function renderLedger() {
     const accountId = $("ledgerAccountSelect").value;
@@ -881,7 +869,7 @@ function renderLedger() {
 
 $("ledgerAccountSelect").addEventListener("change", renderLedger);
 
-/* ---------- BALANCE INQUIRY ---------- */
+
 
 function renderBalanceInquiry() {
     const accountId = $("inquiryAccountSelect").value;
@@ -955,7 +943,7 @@ $("inquiryAccountSelect").addEventListener(
     renderBalanceInquiry
 );
 
-/* ---------- PROFILE ---------- */
+
 
 $("profileForm").addEventListener("submit", function(event) {
     event.preventDefault();
@@ -990,7 +978,7 @@ function renderProfile() {
     updateProfileAvatar();
 }
 
-/* ---------- CSV EXPORT ---------- */
+
 
 function exportCSV() {
     const header = [
@@ -1026,7 +1014,7 @@ function exportCSV() {
 
 $("exportCSV").addEventListener("click", exportCSV);
 
-/* ---------- JSON BACKUP ---------- */
+
 
 function downloadBackup() {
     const data = {
@@ -1064,7 +1052,7 @@ function downloadFile(content, filename, type) {
     URL.revokeObjectURL(url);
 }
 
-/* ---------- RESTORE BACKUP ---------- */
+
 
 $("restore").addEventListener("click", function() {
     $("restoreFile").click();
@@ -1122,7 +1110,7 @@ $("restoreFile").addEventListener("change", function(event) {
     event.target.value = "";
 });
 
-/* ---------- CLEAR DATA ---------- */
+
 
 $("clearData").addEventListener("click", function() {
     const confirmed = confirm(
@@ -1151,7 +1139,7 @@ $("clearData").addEventListener("click", function() {
     alert("Ledger data has been reset.");
 });
 
-/* ---------- RENDER ALL ---------- */
+
 
 function renderAll() {
     populateAccountDropdowns();
@@ -1165,7 +1153,7 @@ function renderAll() {
     renderProfile();
 }
 
-/* ---------- INITIALIZE ---------- */
+
 
 function initializeApp() {
     loadData();
