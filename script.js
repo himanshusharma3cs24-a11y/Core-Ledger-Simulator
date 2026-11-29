@@ -1,1168 +1,144 @@
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mem={};
+const st={get(k){try{return localStorage.getItem(k)}catch(e){return mem[k]??null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){mem[k]=v}},del(k){try{localStorage.removeItem(k)}catch(e){delete mem[k]}}};
+const inr=n=>'₹ '+n.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const DEBIT=t=>t==='Asset'||t==='Expense';
+const TYPES=['Asset','Liability','Capital','Equity','Income','Expense'];
+let U=null,D=null,page='dashboard',editA=null,editT=null,ledgerSel='',inqSel='',filt={q:'',d:'',dr:'',cr:''},mode='in';
 
+async function hash(s){try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('cl:'+s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}catch(e){return btoa(s)}}
+const users=()=>{try{return JSON.parse(st.get('cl_users')||'{}')}catch(e){return{}}};
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.remove('hide');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.add('hide'),2200)}
+function show(id){['auth','welcome','app'].forEach(x=>$('#'+x).classList.toggle('hide',x!==id))}
 
-const STORAGE_KEY = "coreLedgerSimulatorData";
+/* ---------- auth ---------- */
+function setMode(m){mode=m;$('#tIn').classList.toggle('on',m==='in');$('#tUp').classList.toggle('on',m==='up');$('#fName').classList.toggle('hide',m==='in');$('#aGo').textContent=m==='in'?'Sign in':'Create account';$('#aErr').textContent='';$('#aPass').autocomplete=m==='in'?'current-password':'new-password'}
+$('#tIn').onclick=()=>setMode('in');$('#tUp').onclick=()=>setMode('up');
+$('#aGo').onclick=async()=>{
+ const u=$('#aUser').value.trim().toLowerCase(),p=$('#aPass').value,n=$('#aName').value.trim(),all=users(),err=$('#aErr');
+ if(!u||!p){err.textContent='Enter a username and password.';return}
+ if(mode==='up'){
+  if(!n){err.textContent='Enter your full name.';return}
+  if(u.length<3||p.length<4){err.textContent='Username needs 3+ characters and password 4+.';return}
+  if(all[u]){err.textContent='That username is taken. Choose another.';return}
+  all[u]={name:n,pw:await hash(p)};st.set('cl_users',JSON.stringify(all));
+ }else if(!all[u]||all[u].pw!==await hash(p)){err.textContent='Username or password is incorrect.';return}
+ login(u,true)};
+['aUser','aPass','aName'].forEach(i=>$('#'+i).addEventListener('keydown',e=>{if(e.key==='Enter')$('#aGo').click()}));
+function defaults(){return{accounts:[['Cash','Asset'],['Bank','Asset'],['Capital','Capital'],['Sales','Income'],['Expenses','Expense']].map(([name,type])=>({name,type,open:0,side:DEBIT(type)?'debit':'credit'})),txns:[],next:1,org:'Core Ledger Simulator'}}
+function login(u,welcome){
+ U=u;st.set('cl_session',u);
+ try{D=JSON.parse(st.get('cl_data_'+u))}catch(e){D=null}
+ if(!D||!Array.isArray(D.accounts))D=defaults();
+ $('#meName').textContent=users()[u].name;$('#meOrg').textContent=D.org;
+ if(welcome){$('#wHi').textContent='Welcome, '+users()[u].name.split(' ')[0];show('welcome')}else{enter()}}
+function enter(){show('app');go('dashboard')}
+$('#wGo').onclick=enter;
+$('#logout').onclick=()=>{st.del('cl_session');U=null;$('#aPass').value='';show('auth')};
+const save=()=>st.set('cl_data_'+U,JSON.stringify(D));
 
-let accounts = [];
-let transactions = [];
+/* ---------- accounting ---------- */
+function net(a,list=D.txns){let n=(a.side==='debit'?1:-1)*a.open;list.forEach(t=>{if(t.dr===a.name)n+=t.amt;if(t.cr===a.name)n-=t.amt});return n}
+const bal=a=>DEBIT(a.type)?net(a):-net(a);
+const side=n=>n>=0?'Dr':'Cr';
+const acctOpts=(sel,ph)=>`<option value="">${ph}</option>`+D.accounts.map(a=>`<option ${a.name===sel?'selected':''}>${esc(a.name)}</option>`).join('');
+const sorted=()=>D.txns.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id);
 
-let profile = {
-    name: "Core Ledger User",
-    business: "Core Ledger Simulator"
+/* ---------- views ---------- */
+const head=(t,s,x='')=>`<div class="top"><div><h1>${t}</h1><p class="mute">${s}</p></div>${x}</div>`;
+const V={
+dashboard(){
+ const tot=D.txns.reduce((s,t)=>s+t.amt,0),rec=sorted().reverse().slice(0,6),mx=Math.max(1,...D.accounts.map(a=>Math.abs(bal(a))));
+ return head('Dashboard','Here’s where your books stand today.')+
+ `<div class="stats"><div class="stat"><small>Total debit</small><b data-n="${tot}">${inr(tot)}</b></div><div class="stat"><small>Total credit</small><b data-n="${tot}">${inr(tot)}</b></div><div class="stat"><small>Transactions</small><b>${D.txns.length}</b></div><div class="stat"><small>Accounts</small><b>${D.accounts.length}</b></div></div>
+ <div class="two"><div class="panel"><h2>Account balances</h2>${D.accounts.map(a=>`<div style="display:flex;justify-content:space-between"><span>${esc(a.name)}</span><b>${inr(Math.abs(bal(a)))}</b></div><div class="bar"><i style="width:${Math.abs(bal(a))/mx*100}%"></i></div>`).join('')||'<p class="empty">No accounts yet.</p>'}</div>
+ <div class="panel"><h2>Recent transactions</h2><div class="tw"><table><thead><tr><th>Date</th><th>Name</th><th>Debit</th><th>Credit</th><th class="num">Amount</th></tr></thead><tbody>${rec.map(t=>`<tr><td>${t.date}</td><td>${esc(t.name)}</td><td>${esc(t.dr)}</td><td>${esc(t.cr)}</td><td class="num">${inr(t.amt)}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">No transactions yet. Post your first one from Transactions.</td></tr>'}</tbody></table></div></div></div>`},
+accounts(){
+ const a=editA!==null?D.accounts[editA]:{name:'',type:'',open:0,side:'debit'};
+ return head('Chart of accounts','Create and maintain ledger accounts.')+`<div class="two"><div class="panel"><h2>${editA!==null?'Edit account':'Add account'}</h2>
+ <div class="f"><label>Account name</label><input id="an" maxlength="80" value="${esc(a.name)}"></div>
+ <div class="g2"><div class="f"><label>Type</label><select id="at"><option value="">Select type</option>${TYPES.map(t=>`<option ${t===a.type?'selected':''}>${t}</option>`).join('')}</select></div>
+ <div class="f"><label>Opening balance (₹)</label><input id="ao" type="number" min="0" step=".01" value="${a.open}"></div></div>
+ <div class="f"><label>Opening balance side</label><select id="as"><option value="debit" ${a.side==='debit'?'selected':''}>Debit</option><option value="credit" ${a.side==='credit'?'selected':''}>Credit</option></select></div>
+ <div class="row"><button id="aSave">${editA!==null?'Save changes':'Add account'}</button>${editA!==null?'<button class="sec" id="aCancel">Cancel</button>':''}</div></div>
+ <div class="panel"><h2>Available accounts</h2><div class="tw"><table><thead><tr><th>Account</th><th>Type</th><th class="num">Balance</th><th></th><th></th></tr></thead><tbody>${D.accounts.map((x,i)=>`<tr><td>${esc(x.name)}</td><td>${x.type}</td><td class="num">${inr(Math.abs(bal(x)))}</td><td>${bal(x)<0?'<span class="dr">abnormal</span>':''}</td><td class="num"><button class="sec sm" data-ea="${i}">Edit</button> <button class="del sm" data-da="${i}">Delete</button></td></tr>`).join('')}</tbody></table></div></div></div>`},
+txns(){
+ const t=editT!==null?D.txns.find(x=>x.id===editT):{name:'',date:new Date().toISOString().slice(0,10),amt:'',dr:'',cr:''};
+ return head('Transactions','Post double-entry transactions, then edit or delete them.')+`<div class="two"><div class="panel"><h2>${editT!==null?'Edit transaction':'New transaction'}</h2>
+ <div class="f"><label>Transaction name</label><input id="tn" maxlength="120" value="${esc(t.name)}"></div>
+ <div class="g2"><div class="f"><label>Date</label><input id="td" type="date" value="${t.date}"></div><div class="f"><label>Amount (₹)</label><input id="ta" type="number" min=".01" step=".01" value="${t.amt}"></div>
+ <div class="f"><label>Debit account</label><select id="tdr">${acctOpts(t.dr,'Select debit account')}</select></div><div class="f"><label>Credit account</label><select id="tcr">${acctOpts(t.cr,'Select credit account')}</select></div></div>
+ <div class="row"><button id="tSave">${editT!==null?'Save changes':'Post transaction'}</button>${editT!==null?'<button class="sec" id="tCancel">Cancel</button>':''}</div></div>
+ <div class="panel"><h2>Filters</h2><div class="g2"><div class="f"><label>Search name</label><input id="fq" value="${esc(filt.q)}"></div><div class="f"><label>Date</label><input id="fd" type="date" value="${filt.d}"></div>
+ <div class="f"><label>Debit account</label><select id="fdr">${acctOpts(filt.dr,'All')}</select></div><div class="f"><label>Credit account</label><select id="fcr">${acctOpts(filt.cr,'All')}</select></div></div><button class="sec" id="fReset">Reset filters</button></div></div>
+ <div class="panel"><h2>Transaction history</h2><div class="tw"><table><thead><tr><th>Date</th><th>Name</th><th>Debit</th><th>Credit</th><th class="num">Amount</th><th></th></tr></thead><tbody id="tbody"></tbody></table></div></div>`},
+ledger(){
+ ledgerSel=ledgerSel||(D.accounts[0]||{}).name||'';const a=D.accounts.find(x=>x.name===ledgerSel);let run=a?(a.side==='debit'?1:-1)*a.open:0;
+ const rows=a?sorted().filter(t=>t.dr===a.name||t.cr===a.name).map(t=>{const d=t.dr===a.name;run+=d?t.amt:-t.amt;return`<tr><td>${t.date}</td><td>${esc(t.name)}</td><td>${d?'Dr':'Cr'} · ${esc(d?t.cr:t.dr)}</td><td class="num">${d?inr(t.amt):''}</td><td class="num">${d?'':inr(t.amt)}</td><td class="num">${inr(Math.abs(run))} ${side(run)}</td></tr>`}).join(''):'';
+ return head('General ledger','Account-wise entries with a running balance.')+`<div class="panel"><div class="f" style="max-width:380px"><label>Account</label><select id="ls">${acctOpts(ledgerSel,'Select account').replace('<option value="">Select account</option>','')}</select></div>
+ <div class="tw"><table><thead><tr><th>Date</th><th>Details</th><th>Entry</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead><tbody>${a?`<tr><td colspan="5">Opening balance</td><td class="num">${inr(a.open)} ${a.side==='debit'?'Dr':'Cr'}</td></tr>`:''}${rows||'<tr><td colspan="6" class="empty">No entries for this account.</td></tr>'}</tbody></table></div></div>`},
+trial(){
+ let td=0,tc=0;const rows=D.accounts.map(a=>{const n=net(a),d=n>0?n:0,c=n<0?-n:0;td+=d;tc+=c;return`<tr><td>${esc(a.name)}</td><td class="num">${d?inr(d):'–'}</td><td class="num">${c?inr(c):'–'}</td></tr>`}).join(''),diff=Math.abs(td-tc);
+ return head('Trial balance','Check that debit and credit balances agree.')+`<div class="panel"><div class="tw"><table><thead><tr><th>Account</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th>Total</th><th class="num">${inr(td)}</th><th class="num">${inr(tc)}</th></tr></tfoot></table></div>
+ <div class="${diff<.005?'ok':'no'}">${diff<.005?'✓ Balanced. Debits equal credits.':'✗ Not balanced. Difference of '+inr(diff)+'. Check opening balances.'}</div></div>`},
+inquiry(){
+ inqSel=inqSel||(D.accounts[0]||{}).name||'';const a=D.accounts.find(x=>x.name===inqSel);let dt=0,ct=0,rows='';
+ if(a)sorted().forEach(t=>{const d=t.dr===a.name,c=t.cr===a.name;if(!d&&!c)return;d?dt+=t.amt:ct+=t.amt;rows+=`<tr><td>${t.date}</td><td>${esc(t.name)}</td><td>${d?'Dr':'Cr'}</td><td class="num">${d?inr(t.amt):''}</td><td class="num">${c?inr(t.amt):''}</td></tr>`});
+ return head('Balance inquiry','View an account’s balance and activity.')+`<div class="panel"><div class="f" style="max-width:380px"><label>Account</label><select id="is">${acctOpts(inqSel,'').replace('<option value=""></option>','')}</select></div>
+ <div class="stats"><div class="stat"><small>Type</small><b>${a?a.type:'–'}</b></div><div class="stat"><small>Debit total</small><b>${inr(dt)}</b></div><div class="stat"><small>Credit total</small><b>${inr(ct)}</b></div><div class="stat"><small>Current balance</small><b>${a?inr(Math.abs(bal(a))):'–'}</b></div></div>
+ <div class="tw"><table><thead><tr><th>Date</th><th>Transaction</th><th>Entry</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead><tbody>${rows||'<tr><td colspan="5" class="empty">No activity yet.</td></tr>'}</tbody></table></div></div>`},
+settings(){
+ return head('Settings','Manage your profile and local ledger data.')+`<div class="two"><div class="panel"><h2>Profile</h2><div class="f"><label>Name</label><input id="pn" value="${esc(users()[U].name)}"></div><div class="f"><label>Business or organization</label><input id="po" value="${esc(D.org)}"></div>
+ <div class="row"><button id="pSave">Save profile</button><button class="sec" id="theme">Toggle dark mode</button></div></div>
+ <div class="panel"><h2>Data</h2><p class="mute">Ledger data is saved in this browser only.</p><div class="row"><button class="sec" id="bk">Download backup</button><button class="sec" id="csv">Export CSV</button><button class="sec" id="rs">Restore JSON</button><input type="file" id="rf" accept="application/json" class="hide"></div>
+ <hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><button class="del" id="clr">Clear all ledger data</button></div></div>`}
 };
 
-let accountCounter = 1;
-let transactionCounter = 1;
+function rows(){
+ const q=filt.q.toLowerCase(),l=sorted().reverse().filter(t=>t.name.toLowerCase().includes(q)&&(!filt.d||t.date===filt.d)&&(!filt.dr||t.dr===filt.dr)&&(!filt.cr||t.cr===filt.cr));
+ $('#tbody').innerHTML=l.map(t=>`<tr><td>${t.date}</td><td>${esc(t.name)}</td><td>${esc(t.dr)}</td><td>${esc(t.cr)}</td><td class="num">${inr(t.amt)}</td><td class="num"><button class="sec sm" data-et="${t.id}">Edit</button> <button class="del sm" data-dt="${t.id}">Delete</button></td></tr>`).join('')||'<tr><td colspan="6" class="empty">No matching transactions.</td></tr>'}
 
+function count(){if(matchMedia('(prefers-reduced-motion:reduce)').matches)return;document.querySelectorAll('[data-n]').forEach(e=>{const to=+e.dataset.n,t0=performance.now();(function f(t){const k=Math.min(1,(t-t0)/900);e.textContent=inr(to*(1-Math.pow(1-k,3)));if(k<1)requestAnimationFrame(f)})(t0)})}
+function go(p){
+ page=p;document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.p===p));
+ $('#main').innerHTML=V[p]();bind();if(p==='txns')rows();count();scrollTo(0,0)}
+const draw=()=>{$('#main').innerHTML=V[page]();bind();if(page==='txns')rows();count()};
+$('#nav').onclick=e=>{const b=e.target.closest('button');if(b){editA=editT=null;go(b.dataset.p)}};
 
-
-const $ = id => document.getElementById(id);
-
-function money(value) {
-    return "₹ " + Number(value || 0).toLocaleString("en-IN", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2
-    });
+function bind(){
+ const m=$('#main'),on=(s,f)=>{const e=m.querySelector(s);if(e)e.onclick=f};
+ m.querySelectorAll('[data-ea]').forEach(b=>b.onclick=()=>{editA=+b.dataset.ea;draw()});
+ m.querySelectorAll('[data-da]').forEach(b=>b.onclick=()=>{const a=D.accounts[+b.dataset.da];
+  if(D.txns.some(t=>t.dr===a.name||t.cr===a.name))return toast('Account has transactions. Delete them first.');
+  if(!confirm('Delete account "'+a.name+'"?'))return;D.accounts.splice(+b.dataset.da,1);save();draw();toast('Account deleted')});
+ m.querySelectorAll('[data-et]').forEach(b=>b.onclick=()=>{editT=+b.dataset.et;draw();scrollTo(0,0)});
+ m.querySelectorAll('[data-dt]').forEach(b=>b.onclick=()=>{if(!confirm('Delete this transaction?'))return;D.txns=D.txns.filter(t=>t.id!==+b.dataset.dt);save();draw();toast('Transaction deleted')});
+ on('#aCancel',()=>{editA=null;draw()});on('#tCancel',()=>{editT=null;draw()});
+ on('#aSave',()=>{const name=$('#an').value.trim(),type=$('#at').value,open=parseFloat($('#ao').value),sd=$('#as').value;
+  if(!name||!type||!(open>=0))return toast('Fill all account details.');
+  const dup=D.accounts.findIndex(a=>a.name.toLowerCase()===name.toLowerCase());if(dup>-1&&dup!==editA)return toast('That account already exists.');
+  if(editA!==null){const old=D.accounts[editA].name;D.txns.forEach(t=>{if(t.dr===old)t.dr=name;if(t.cr===old)t.cr=name});D.accounts[editA]={name,type,open,side:sd};editA=null}else D.accounts.push({name,type,open,side:sd});
+  save();draw();toast('Account saved')});
+ on('#tSave',()=>{const name=$('#tn').value.trim(),date=$('#td').value,amt=parseFloat($('#ta').value),dr=$('#tdr').value,cr=$('#tcr').value;
+  if(!name||!date||!dr||!cr||!(amt>0))return toast('Fill all fields. Amount must be above zero.');
+  if(dr===cr)return toast('Debit and credit accounts must differ.');
+  if(editT!==null){Object.assign(D.txns.find(t=>t.id===editT),{name,date,amt,dr,cr});editT=null}else D.txns.push({id:D.next++,name,date,amt,dr,cr});
+  save();draw();toast('Transaction saved')});
+ const fl=()=>{filt={q:$('#fq').value,d:$('#fd').value,dr:$('#fdr').value,cr:$('#fcr').value};rows()};
+ ['#fq','#fd','#fdr','#fcr'].forEach(s=>{const e=m.querySelector(s);if(e)e.oninput=fl});
+ on('#fReset',()=>{filt={q:'',d:'',dr:'',cr:''};draw()});
+ const ls=m.querySelector('#ls');if(ls)ls.onchange=()=>{ledgerSel=ls.value;draw()};
+ const is=m.querySelector('#is');if(is)is.onchange=()=>{inqSel=is.value;draw()};
+ on('#pSave',()=>{const n=$('#pn').value.trim(),all=users();if(n){all[U].name=n;st.set('cl_users',JSON.stringify(all))}D.org=$('#po').value.trim()||'Core Ledger Simulator';save();$('#meName').textContent=n;$('#meOrg').textContent=D.org;toast('Profile saved')});
+ on('#theme',()=>{const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme:dark)').matches;r.dataset.theme=dark?'light':'dark'});
+ const dl=(n,txt,type)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=n;a.click()};
+ on('#bk',()=>dl('core-ledger-backup.json',JSON.stringify(D,null,2),'application/json'));
+ on('#csv',()=>dl('transactions.csv',['Date,Name,Debit,Credit,Amount'].concat(sorted().map(t=>[t.date,'"'+t.name.replace(/"/g,'""')+'"','"'+t.dr+'"','"'+t.cr+'"',t.amt].join(','))).join('\n'),'text/csv'));
+ on('#rs',()=>$('#rf').click());
+ const rf=m.querySelector('#rf');if(rf)rf.onchange=()=>{const f=rf.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const j=JSON.parse(r.result);if(!Array.isArray(j.accounts)||!Array.isArray(j.txns))throw 0;D=j;D.next=Math.max(D.next||1,...D.txns.map(t=>t.id+1),1);save();draw();toast('Backup restored')}catch(e){toast('That file is not a valid backup.')}};r.readAsText(f)};
+ on('#clr',()=>{if(!confirm('Clear all accounts and transactions?'))return;D=defaults();save();draw();toast('Ledger reset')});
 }
 
-function number(value) {
-    return Number(value) || 0;
-}
-
-function escapeHTML(value) {
-    return String(value ?? "").replace(/[&<>"']/g, char => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-    })[char]);
-}
-
-function today() {
-    const date = new Date();
-
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-
-    return `${year}-${month}-${day}`;
-}
-
-
-
-function updateProfileAvatar() {
-    const avatar = document.querySelector(".avatar");
-
-    if (!avatar) return;
-
-    const name = profile.name || "Core Ledger User";
-
-    const initials = name
-        .trim()
-        .split(/\s+/)
-        .filter(word => word.length > 0)
-        .slice(0, 2)
-        .map(word => word.charAt(0).toUpperCase())
-        .join("");
-
-    avatar.textContent = initials || "CL";
-}
-
-
-
-function saveData() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        accounts,
-        transactions,
-        profile,
-        accountCounter,
-        transactionCounter
-    }));
-}
-
-
-
-function loadData() {
-    const saved = localStorage.getItem(STORAGE_KEY);
-
-    if (!saved) {
-        createDefaultAccounts();
-        saveData();
-        return;
-    }
-
-    try {
-        const data = JSON.parse(saved);
-
-        accounts = Array.isArray(data.accounts)
-            ? data.accounts
-            : [];
-
-        transactions = Array.isArray(data.transactions)
-            ? data.transactions
-            : [];
-
-        profile = data.profile || profile;
-
-        accountCounter = data.accountCounter || accounts.length + 1;
-        transactionCounter = data.transactionCounter || transactions.length + 1;
-
-    } catch (error) {
-        console.error("Unable to load saved data:", error);
-
-        accounts = [];
-        transactions = [];
-
-        createDefaultAccounts();
-        saveData();
-    }
-}
-
-
-
-function createDefaultAccounts() {
-    accounts = [
-        {
-            id: "A1",
-            name: "Cash",
-            type: "Asset",
-            openingBalance: 0,
-            openingSide: "debit"
-        },
-        {
-            id: "A2",
-            name: "Bank",
-            type: "Asset",
-            openingBalance: 0,
-            openingSide: "debit"
-        },
-        {
-            id: "A3",
-            name: "Capital",
-            type: "Capital",
-            openingBalance: 0,
-            openingSide: "credit"
-        },
-        {
-            id: "A4",
-            name: "Sales",
-            type: "Income",
-            openingBalance: 0,
-            openingSide: "credit"
-        },
-        {
-            id: "A5",
-            name: "Expenses",
-            type: "Expense",
-            openingBalance: 0,
-            openingSide: "debit"
-        }
-    ];
-
-    accountCounter = 6;
-}
-
-
-
-function getAccountNetBalance(accountId) {
-    const account = accounts.find(a => a.id === accountId);
-
-    if (!account) return 0;
-
-    let balance = number(account.openingBalance);
-
-    if (account.openingSide === "credit") {
-        balance = -balance;
-    }
-
-    transactions.forEach(transaction => {
-        const amount = number(transaction.amount);
-
-        if (transaction.debitAccount === accountId) {
-            balance += amount;
-        }
-
-        if (transaction.creditAccount === accountId) {
-            balance -= amount;
-        }
-    });
-
-    return balance;
-}
-
-function getAccountDebitTotal(accountId) {
-    const account = accounts.find(a => a.id === accountId);
-
-    let total = account && account.openingSide === "debit"
-        ? number(account.openingBalance)
-        : 0;
-
-    transactions.forEach(transaction => {
-        if (transaction.debitAccount === accountId) {
-            total += number(transaction.amount);
-        }
-    });
-
-    return total;
-}
-
-function getAccountCreditTotal(accountId) {
-    const account = accounts.find(a => a.id === accountId);
-
-    let total = account && account.openingSide === "credit"
-        ? number(account.openingBalance)
-        : 0;
-
-    transactions.forEach(transaction => {
-        if (transaction.creditAccount === accountId) {
-            total += number(transaction.amount);
-        }
-    });
-
-    return total;
-}
-
-function getAccountBalanceText(accountId) {
-    const balance = getAccountNetBalance(accountId);
-
-    if (balance >= 0) {
-        return money(balance) + " Dr";
-    }
-
-    return money(Math.abs(balance)) + " Cr";
-}
-
-/* ---------- NAVIGATION ---------- */
-
-function showPage(pageName) {
-    document.querySelectorAll(".page").forEach(page => {
-        page.classList.remove("active");
-    });
-
-    const page = $("page-" + pageName);
-
-    if (page) {
-        page.classList.add("active");
-    }
-
-    document.querySelectorAll("#nav button").forEach(button => {
-        button.classList.toggle(
-            "active",
-            button.dataset.page === pageName
-        );
-    });
-
-    if (pageName === "ledger") {
-        renderLedger();
-    }
-
-    if (pageName === "trial") {
-        renderTrialBalance();
-    }
-
-    if (pageName === "inquiry") {
-        renderBalanceInquiry();
-    }
-}
-
-$("nav").addEventListener("click", function(event) {
-    const button = event.target.closest("button[data-page]");
-
-    if (!button) return;
-
-    showPage(button.dataset.page);
-});
-
-$("topBalance").addEventListener("click", function() {
-    showPage("inquiry");
-});
-
-
-
-$("accountForm").addEventListener("submit", function(event) {
-    event.preventDefault();
-
-    const id = $("accountEditId").value;
-    const name = $("accountName").value.trim();
-    const type = $("accountType").value;
-    const openingBalance = number($("openingBalance").value);
-    const openingSide = $("openingSide").value;
-
-    if (!name || !type) {
-        alert("Please enter account name and type.");
-        return;
-    }
-
-    if (openingBalance < 0) {
-        alert("Opening balance cannot be negative.");
-        return;
-    }
-
-    const duplicate = accounts.some(account =>
-        account.name.toLowerCase() === name.toLowerCase() &&
-        account.id !== id
-    );
-
-    if (duplicate) {
-        alert("Account with this name already exists.");
-        return;
-    }
-
-    if (id) {
-        const account = accounts.find(a => a.id === id);
-
-        if (!account) return;
-
-        account.name = name;
-        account.type = type;
-        account.openingBalance = openingBalance;
-        account.openingSide = openingSide;
-
-    } else {
-        accounts.push({
-            id: "A" + accountCounter++,
-            name,
-            type,
-            openingBalance,
-            openingSide
-        });
-    }
-
-    saveData();
-    resetAccountForm();
-    renderAll();
-
-    alert(id ? "Account updated successfully!" : "Account added successfully!");
-});
-
-function editAccount(id) {
-    const account = accounts.find(a => a.id === id);
-
-    if (!account) return;
-
-    $("accountEditId").value = account.id;
-    $("accountName").value = account.name;
-    $("accountType").value = account.type;
-    $("openingBalance").value = account.openingBalance;
-    $("openingSide").value = account.openingSide || "debit";
-
-    $("accountFormTitle").textContent = "Edit Account";
-    $("accountSubmit").textContent = "Update Account";
-    $("cancelAccount").hidden = false;
-
-    showPage("accounts");
-}
-
-function deleteAccount(id) {
-    const account = accounts.find(a => a.id === id);
-
-    if (!account) return;
-
-    const used = transactions.some(transaction =>
-        transaction.debitAccount === id ||
-        transaction.creditAccount === id
-    );
-
-    if (used) {
-        alert("This account is used in transactions. Delete those transactions first.");
-        return;
-    }
-
-    if (!confirm(`Delete account "${account.name}"?`)) {
-        return;
-    }
-
-    accounts = accounts.filter(a => a.id !== id);
-
-    saveData();
-    renderAll();
-}
-
-function resetAccountForm() {
-    $("accountForm").reset();
-
-    $("accountEditId").value = "";
-    $("openingBalance").value = "0";
-    $("openingSide").value = "debit";
-
-    $("accountFormTitle").textContent = "Add Account";
-    $("accountSubmit").textContent = "Add Account";
-    $("cancelAccount").hidden = true;
-}
-
-$("cancelAccount").addEventListener("click", resetAccountForm);
-
-
-
-function renderAccounts() {
-    const body = $("accountTableBody");
-
-    if (!accounts.length) {
-        body.innerHTML = `
-            <tr>
-                <td colspan="5" class="empty">No accounts found.</td>
-            </tr>`;
-        return;
-    }
-
-    body.innerHTML = accounts.map(account => {
-        const balance = getAccountNetBalance(account.id);
-        const side = balance >= 0 ? "Debit" : "Credit";
-
-        return `
-        <tr>
-            <td>
-                <strong>${escapeHTML(account.name)}</strong>
-            </td>
-            <td>${escapeHTML(account.type)}</td>
-            <td class="num">${money(Math.abs(balance))}</td>
-            <td>${side}</td>
-            <td>
-                <button class="small secondary"
-                    onclick="editAccount('${account.id}')">
-                    Edit
-                </button>
-
-                <button class="small danger"
-                    onclick="deleteAccount('${account.id}')">
-                    Delete
-                </button>
-            </td>
-        </tr>`;
-    }).join("");
-}
-
-
-function populateAccountDropdowns() {
-    const options = accounts.map(account => `
-        <option value="${account.id}">
-            ${escapeHTML(account.name)}
-        </option>
-    `).join("");
-
-    const accountSelects = [
-        "debitAccount",
-        "creditAccount",
-        "filterDebitAccount",
-        "filterCreditAccount",
-        "ledgerAccountSelect",
-        "inquiryAccountSelect"
-    ];
-
-    accountSelects.forEach(id => {
-        const select = $(id);
-
-        if (!select) return;
-
-        const oldValue = select.value;
-
-        if (
-            id === "filterDebitAccount" ||
-            id === "filterCreditAccount"
-        ) {
-            select.innerHTML =
-                `<option value="">All Accounts</option>` + options;
-        } else {
-            select.innerHTML =
-                `<option value="">Select Account</option>` + options;
-        }
-
-        if ([...select.options].some(option => option.value === oldValue)) {
-            select.value = oldValue;
-        }
-    });
-
-    updateCreditDebitDropdowns();
-}
-
-function updateCreditDebitDropdowns() {
-    const debit = $("debitAccount").value;
-    const creditSelect = $("creditAccount");
-
-    [...creditSelect.options].forEach(option => {
-        option.disabled =
-            option.value !== "" && option.value === debit;
-    });
-
-    if (creditSelect.value === debit) {
-        creditSelect.value = "";
-    }
-}
-
-$("debitAccount").addEventListener(
-    "change",
-    updateCreditDebitDropdowns
-);
-
-
-
-$("transactionForm").addEventListener("submit", function(event) {
-    event.preventDefault();
-
-    const id = $("transactionEditId").value;
-    const name = $("transactionName").value.trim();
-    const date = $("transactionDate").value;
-    const amount = number($("transactionAmount").value);
-    const debitAccount = $("debitAccount").value;
-    const creditAccount = $("creditAccount").value;
-
-    if (!name || !date || !debitAccount || !creditAccount) {
-        alert("Please fill all transaction details.");
-        return;
-    }
-
-    if (debitAccount === creditAccount) {
-        alert("Debit and Credit accounts must be different.");
-        return;
-    }
-
-    if (amount <= 0) {
-        alert("Amount must be greater than zero.");
-        return;
-    }
-
-    if (id) {
-        const transaction = transactions.find(t => t.id === id);
-
-        if (!transaction) return;
-
-        transaction.name = name;
-        transaction.date = date;
-        transaction.amount = amount;
-        transaction.debitAccount = debitAccount;
-        transaction.creditAccount = creditAccount;
-
-    } else {
-        transactions.push({
-            id: "T" + transactionCounter++,
-            name,
-            date,
-            amount,
-            debitAccount,
-            creditAccount
-        });
-    }
-
-    saveData();
-    resetTransactionForm();
-    renderAll();
-
-    alert(id ? "Transaction updated successfully!" : "Transaction posted successfully!");
-});
-
-function editTransaction(id) {
-    const transaction = transactions.find(t => t.id === id);
-
-    if (!transaction) return;
-
-    $("transactionEditId").value = transaction.id;
-    $("transactionName").value = transaction.name;
-    $("transactionDate").value = transaction.date;
-    $("transactionAmount").value = transaction.amount;
-    $("debitAccount").value = transaction.debitAccount;
-    $("creditAccount").value = transaction.creditAccount;
-
-    updateCreditDebitDropdowns();
-
-    $("transactionFormTitle").textContent = "Edit Transaction";
-    $("transactionSubmit").textContent = "Update Transaction";
-    $("cancelTransaction").hidden = false;
-
-    showPage("transactions");
-}
-
-function deleteTransaction(id) {
-    const transaction = transactions.find(t => t.id === id);
-
-    if (!transaction) return;
-
-    if (!confirm(`Delete transaction "${transaction.name}"?`)) {
-        return;
-    }
-
-    transactions = transactions.filter(t => t.id !== id);
-
-    saveData();
-    renderAll();
-}
-
-function resetTransactionForm() {
-    $("transactionForm").reset();
-
-    $("transactionEditId").value = "";
-    $("transactionDate").value = today();
-
-    $("transactionFormTitle").textContent = "Add New Transaction";
-    $("transactionSubmit").textContent = "Post Transaction";
-    $("cancelTransaction").hidden = true;
-
-    updateCreditDebitDropdowns();
-}
-
-$("cancelTransaction").addEventListener(
-    "click",
-    resetTransactionForm
-);
-
-
-
-function getAccountName(id) {
-    const account = accounts.find(a => a.id === id);
-
-    return account ? account.name : "Unknown Account";
-}
-
-function renderTransactions() {
-    const body = $("transactionTableBody");
-
-    const search = $("searchTransaction").value.toLowerCase().trim();
-    const dateFilter = $("filterDate").value;
-    const debitFilter = $("filterDebitAccount").value;
-    const creditFilter = $("filterCreditAccount").value;
-
-    const filtered = [...transactions]
-        .sort((a, b) => b.date.localeCompare(a.date))
-        .filter(transaction => {
-            const text = [
-                transaction.name,
-                transaction.id,
-                getAccountName(transaction.debitAccount),
-                getAccountName(transaction.creditAccount)
-            ].join(" ").toLowerCase();
-
-            return (
-                (!search || text.includes(search)) &&
-                (!dateFilter || transaction.date === dateFilter) &&
-                (!debitFilter || transaction.debitAccount === debitFilter) &&
-                (!creditFilter || transaction.creditAccount === creditFilter)
-            );
-        });
-
-    if (!filtered.length) {
-        body.innerHTML = `
-            <tr>
-                <td colspan="6" class="empty">No transactions found.</td>
-            </tr>`;
-        return;
-    }
-
-    body.innerHTML = filtered.map(transaction => `
-        <tr>
-            <td>${escapeHTML(transaction.date)}</td>
-            <td>
-                <strong>${escapeHTML(transaction.name)}</strong>
-                <br>
-                <small>${escapeHTML(transaction.id)}</small>
-            </td>
-            <td>${escapeHTML(getAccountName(transaction.debitAccount))}</td>
-            <td>${escapeHTML(getAccountName(transaction.creditAccount))}</td>
-            <td class="num">${money(transaction.amount)}</td>
-            <td>
-                <button class="small secondary"
-                    onclick="editTransaction('${transaction.id}')">
-                    Edit
-                </button>
-
-                <button class="small danger"
-                    onclick="deleteTransaction('${transaction.id}')">
-                    Delete
-                </button>
-            </td>
-        </tr>
-    `).join("");
-}
-
-[
-    "searchTransaction",
-    "filterDate",
-    "filterDebitAccount",
-    "filterCreditAccount"
-].forEach(id => {
-    $(id).addEventListener("input", renderTransactions);
-    $(id).addEventListener("change", renderTransactions);
-});
-
-$("resetFilters").addEventListener("click", function() {
-    $("searchTransaction").value = "";
-    $("filterDate").value = "";
-    $("filterDebitAccount").value = "";
-    $("filterCreditAccount").value = "";
-
-    renderTransactions();
-});
-
-
-function renderDashboard() {
-    const totalDebit = transactions.reduce(
-        (sum, transaction) => sum + number(transaction.amount),
-        0
-    );
-
-    const totalCredit = totalDebit;
-
-    $("totalDebitDashboard").textContent = money(totalDebit);
-    $("totalCreditDashboard").textContent = money(totalCredit);
-    $("totalTransactionsDashboard").textContent = transactions.length;
-    $("totalAccountsDashboard").textContent = accounts.length;
-
-    const body = $("recentTransactionsBody");
-
-    const recent = [...transactions]
-        .sort((a, b) => b.date.localeCompare(a.date))
-        .slice(0, 6);
-
-    if (!recent.length) {
-        body.innerHTML = `
-            <tr>
-                <td colspan="5" class="empty">
-                    No transactions yet. Add your first transaction.
-                </td>
-            </tr>`;
-        return;
-    }
-
-    body.innerHTML = recent.map(transaction => `
-        <tr>
-            <td>${escapeHTML(transaction.date)}</td>
-            <td>${escapeHTML(transaction.name)}</td>
-            <td>${escapeHTML(getAccountName(transaction.debitAccount))}</td>
-            <td>${escapeHTML(getAccountName(transaction.creditAccount))}</td>
-            <td class="num">${money(transaction.amount)}</td>
-        </tr>
-    `).join("");
-}
-
-
-function renderTrialBalance() {
-    const body = $("trialBalanceBody");
-
-    let totalDebit = 0;
-    let totalCredit = 0;
-
-    if (!accounts.length) {
-        body.innerHTML = `
-            <tr>
-                <td colspan="3" class="empty">No accounts available.</td>
-            </tr>`;
-    } else {
-        body.innerHTML = accounts.map(account => {
-            const balance = getAccountNetBalance(account.id);
-
-            const debit = balance > 0 ? balance : 0;
-            const credit = balance < 0 ? Math.abs(balance) : 0;
-
-            totalDebit += debit;
-            totalCredit += credit;
-
-            return `
-            <tr>
-                <td>${escapeHTML(account.name)}</td>
-                <td class="num">${debit ? money(debit) : "—"}</td>
-                <td class="num">${credit ? money(credit) : "—"}</td>
-            </tr>`;
-        }).join("");
-    }
-
-    const difference = totalDebit - totalCredit;
-
-    $("totalDebit").textContent = money(totalDebit);
-    $("totalCredit").textContent = money(totalCredit);
-
-    $("reconciliationDebit").textContent = money(totalDebit);
-    $("reconciliationCredit").textContent = money(totalCredit);
-    $("reconciliationDifference").textContent = money(Math.abs(difference));
-
-    const status = $("reconciliationStatus");
-
-    if (Math.abs(difference) < 0.005) {
-        status.className = "good";
-        status.textContent =
-            "✓ Trial Balance is balanced. Debit and Credit totals are equal.";
-    } else {
-        status.className = "bad";
-        status.textContent =
-            "⚠ Trial Balance is not balanced. Difference: " +
-            money(Math.abs(difference));
-    }
-}
-
-
-function renderLedger() {
-    const accountId = $("ledgerAccountSelect").value;
-    const body = $("ledgerTableBody");
-
-    if (!accountId) {
-        $("ledgerAccountTitle").textContent = "Select an account";
-
-        body.innerHTML = `
-            <tr>
-                <td colspan="6" class="empty">
-                    Choose an account to view its ledger.
-                </td>
-            </tr>`;
-        return;
-    }
-
-    const account = accounts.find(a => a.id === accountId);
-
-    if (!account) return;
-
-    $("ledgerAccountTitle").textContent =
-        account.name + " — General Ledger";
-
-    let runningBalance = number(account.openingBalance);
-
-    if (account.openingSide === "credit") {
-        runningBalance = -runningBalance;
-    }
-
-    const rows = [{
-        date: "Opening",
-        name: "Opening Balance",
-        entry: account.openingSide === "credit" ? "Credit" : "Debit",
-        debit: account.openingSide === "debit"
-            ? number(account.openingBalance)
-            : 0,
-        credit: account.openingSide === "credit"
-            ? number(account.openingBalance)
-            : 0,
-        balance: runningBalance
-    }];
-
-    const entries = transactions
-        .filter(t =>
-            t.debitAccount === accountId ||
-            t.creditAccount === accountId
-        )
-        .sort((a, b) => a.date.localeCompare(b.date));
-
-    entries.forEach(transaction => {
-        const isDebit = transaction.debitAccount === accountId;
-        const amount = number(transaction.amount);
-
-        runningBalance += isDebit ? amount : -amount;
-
-        rows.push({
-            date: transaction.date,
-            name: transaction.name,
-            entry: isDebit ? "Debit" : "Credit",
-            debit: isDebit ? amount : 0,
-            credit: isDebit ? 0 : amount,
-            balance: runningBalance
-        });
-    });
-
-    body.innerHTML = rows.map(row => `
-        <tr>
-            <td>${escapeHTML(row.date)}</td>
-            <td>${escapeHTML(row.name)}</td>
-            <td>${row.entry}</td>
-            <td class="num">${row.debit ? money(row.debit) : "—"}</td>
-            <td class="num">${row.credit ? money(row.credit) : "—"}</td>
-            <td class="num">
-                ${money(Math.abs(row.balance))}
-                ${row.balance >= 0 ? "Dr" : "Cr"}
-            </td>
-        </tr>
-    `).join("");
-}
-
-$("ledgerAccountSelect").addEventListener("change", renderLedger);
-
-
-
-function renderBalanceInquiry() {
-    const accountId = $("inquiryAccountSelect").value;
-
-    const account = accounts.find(a => a.id === accountId);
-
-    if (!account) {
-        $("inquiryType").textContent = "—";
-        $("inquiryDebit").textContent = money(0);
-        $("inquiryCredit").textContent = money(0);
-        $("inquiryBalance").textContent = money(0);
-
-        $("inquiryTableBody").innerHTML = `
-            <tr>
-                <td colspan="5" class="empty">Select an account.</td>
-            </tr>`;
-        return;
-    }
-
-    const debit = getAccountDebitTotal(accountId);
-    const credit = getAccountCreditTotal(accountId);
-    const balance = getAccountNetBalance(accountId);
-
-    $("inquiryType").textContent = account.type;
-    $("inquiryDebit").textContent = money(debit);
-    $("inquiryCredit").textContent = money(credit);
-
-    $("inquiryBalance").textContent =
-        money(Math.abs(balance)) +
-        (balance >= 0 ? " Dr" : " Cr");
-
-    const body = $("inquiryTableBody");
-
-    const rows = transactions
-        .filter(t =>
-            t.debitAccount === accountId ||
-            t.creditAccount === accountId
-        )
-        .sort((a, b) => a.date.localeCompare(b.date));
-
-    if (!rows.length) {
-        body.innerHTML = `
-            <tr>
-                <td colspan="5" class="empty">
-                    No transactions for this account.
-                </td>
-            </tr>`;
-        return;
-    }
-
-    body.innerHTML = rows.map(transaction => {
-        const isDebit = transaction.debitAccount === accountId;
-
-        return `
-        <tr>
-            <td>${escapeHTML(transaction.date)}</td>
-            <td>${escapeHTML(transaction.name)}</td>
-            <td>${isDebit ? "Debit" : "Credit"}</td>
-            <td class="num">
-                ${isDebit ? money(transaction.amount) : "—"}
-            </td>
-            <td class="num">
-                ${!isDebit ? money(transaction.amount) : "—"}
-            </td>
-        </tr>`;
-    }).join("");
-}
-
-$("inquiryAccountSelect").addEventListener(
-    "change",
-    renderBalanceInquiry
-);
-
-
-
-$("profileForm").addEventListener("submit", function(event) {
-    event.preventDefault();
-
-    profile.name =
-        $("profileName").value.trim() || "Core Ledger User";
-
-    profile.business =
-        $("businessName").value.trim() || "Core Ledger Simulator";
-
-    $("topProfileName").textContent = profile.name;
-
-    // Update avatar initials immediately
-    updateProfileAvatar();
-
-    saveData();
-
-    alert("Profile saved successfully!");
-});
-
-function renderProfile() {
-    $("profileName").value =
-        profile.name || "Core Ledger User";
-
-    $("businessName").value =
-        profile.business || "Core Ledger Simulator";
-
-    $("topProfileName").textContent =
-        profile.name || "Core Ledger User";
-
-    // Automatically show initials from profile name
-    updateProfileAvatar();
-}
-
-
-
-function exportCSV() {
-    const header = [
-        "Transaction ID",
-        "Date",
-        "Description",
-        "Debit Account",
-        "Credit Account",
-        "Amount"
-    ];
-
-    const rows = transactions.map(transaction => [
-        transaction.id,
-        transaction.date,
-        transaction.name,
-        getAccountName(transaction.debitAccount),
-        getAccountName(transaction.creditAccount),
-        transaction.amount
-    ]);
-
-    const csv = [header, ...rows]
-        .map(row => row.map(value =>
-            `"${String(value).replace(/"/g, '""')}"`
-        ).join(","))
-        .join("\r\n");
-
-    downloadFile(
-        csv,
-        "core-ledger-transactions.csv",
-        "text/csv"
-    );
-}
-
-$("exportCSV").addEventListener("click", exportCSV);
-
-
-
-function downloadBackup() {
-    const data = {
-        accounts,
-        transactions,
-        profile,
-        accountCounter,
-        transactionCounter,
-        backupDate: new Date().toISOString()
-    };
-
-    downloadFile(
-        JSON.stringify(data, null, 2),
-        "core-ledger-backup.json",
-        "application/json"
-    );
-}
-
-$("downloadBackup").addEventListener("click", downloadBackup);
-$("backup").addEventListener("click", downloadBackup);
-
-function downloadFile(content, filename, type) {
-    const blob = new Blob([content], { type });
-    const url = URL.createObjectURL(blob);
-
-    const link = document.createElement("a");
-
-    link.href = url;
-    link.download = filename;
-
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-
-    URL.revokeObjectURL(url);
-}
-
-
-
-$("restore").addEventListener("click", function() {
-    $("restoreFile").click();
-});
-
-$("restoreFile").addEventListener("change", function(event) {
-    const file = event.target.files[0];
-
-    if (!file) return;
-
-    const reader = new FileReader();
-
-    reader.onload = function() {
-        try {
-            const data = JSON.parse(reader.result);
-
-            if (
-                !Array.isArray(data.accounts) ||
-                !Array.isArray(data.transactions)
-            ) {
-                alert("Invalid backup file.");
-                return;
-            }
-
-            if (!confirm(
-                "Restore backup? Current ledger data will be replaced."
-            )) {
-                return;
-            }
-
-            accounts = data.accounts;
-            transactions = data.transactions;
-            profile = data.profile || profile;
-
-            accountCounter =
-                data.accountCounter || accounts.length + 1;
-
-            transactionCounter =
-                data.transactionCounter || transactions.length + 1;
-
-            saveData();
-            renderAll();
-
-            alert("Backup restored successfully!");
-
-        } catch (error) {
-            alert(
-                "Unable to restore backup. Please select a valid JSON file."
-            );
-        }
-    };
-
-    reader.readAsText(file);
-
-    event.target.value = "";
-});
-
-
-
-$("clearData").addEventListener("click", function() {
-    const confirmed = confirm(
-        "Are you sure you want to clear all accounts and transactions?"
-    );
-
-    if (!confirmed) return;
-
-    const secondConfirm = confirm(
-        "This action cannot be undone unless you have a backup. Continue?"
-    );
-
-    if (!secondConfirm) return;
-
-    accounts = [];
-    transactions = [];
-
-    accountCounter = 1;
-    transactionCounter = 1;
-
-    createDefaultAccounts();
-
-    saveData();
-    renderAll();
-
-    alert("Ledger data has been reset.");
-});
-
-
-
-function renderAll() {
-    populateAccountDropdowns();
-
-    renderAccounts();
-    renderTransactions();
-    renderDashboard();
-    renderTrialBalance();
-    renderLedger();
-    renderBalanceInquiry();
-    renderProfile();
-}
-
-
-
-function initializeApp() {
-    loadData();
-
-    $("transactionDate").value = today();
-
-    renderAll();
-
-    console.log("Core Ledger Simulator loaded successfully.");
-}
-
-initializeApp();
+/* ---------- start ---------- */
+(function(){const s=st.get('cl_session');if(s&&users()[s])login(s,false);else show('auth')})();
